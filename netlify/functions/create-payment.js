@@ -1,4 +1,7 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+const { OrderError, loadProducts, priceOrder } = require('../lib/pricing');
+
+const products = loadProducts();
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
@@ -27,17 +30,22 @@ exports.handler = async (event) => {
       return { statusCode: 400, headers, body: JSON.stringify({ error: 'Dados incompletos' }) };
     }
 
-    const amountInCents = Math.round(parseFloat(amount) * 100);
+    // The total comes from our own price list, never from the browser.
+    const { lines, totalCents } = priceOrder(items, products);
+    // The page showed another total (an old tab, or a changed request): never charge an unseen price.
+    if (Math.round(parseFloat(amount) * 100) !== totalCents) {
+      throw new OrderError('Os preços foram atualizados. Recarregue a página e tente novamente.');
+    }
 
     const paymentIntent = await stripe.paymentIntents.create({
-      amount: amountInCents,
+      amount: totalCents,
       currency: 'eur',
       // Deixar o Stripe gerir automaticamente os métodos activos na conta
       automatic_payment_methods: {
         enabled: true,
         allow_redirects: 'always',
       },
-      description: `Viveiros da Gabrieira — ${items.length} produto(s)`,
+      description: `Viveiros da Gabrieira — ${lines.length} produto(s)`,
       receipt_email: customer.email,
       metadata: {
         customer_name: customer.name,
@@ -47,9 +55,9 @@ exports.handler = async (event) => {
         customer_postal_code: customer.postalCode || '',
         customer_city: customer.city || '',
         customer_district: customer.district || '',
-        items: JSON.stringify(items.map(i => `${i.name} x${i.qty}`)),
-        items_ids: JSON.stringify(items.map(i => ({ IdProduct: `VG${i.id}`, Qty: i.qty, Price: i.price }))),
-        total_amount: amount,
+        items: JSON.stringify(lines.map(i => `${i.name} x${i.qty}`)),
+        items_ids: JSON.stringify(lines.map(i => ({ IdProduct: `VG${i.id}`, Qty: i.qty, Price: i.price }))),
+        total_amount: (totalCents / 100).toFixed(2),
       },
     });
 
@@ -60,6 +68,9 @@ exports.handler = async (event) => {
     };
 
   } catch (error) {
+    if (error instanceof OrderError) {
+      return { statusCode: 400, headers, body: JSON.stringify({ error: error.message }) };
+    }
     console.error('Erro Stripe:', error);
     return {
       statusCode: 500,
