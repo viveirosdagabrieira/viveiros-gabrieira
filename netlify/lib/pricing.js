@@ -46,7 +46,7 @@ function priceOrder(items, products) {
   if (units > max) {
     throw new OrderError(vinesOnly ? 'Máximo de 25 pés de videira por encomenda.' : 'Máximo de 10 árvores por encomenda.');
   }
-  const shippingCents = vinesOnly ? 500 : units <= 5 ? 700 : 1200;
+  const shippingCents = vinesOnly ? 500 : lines.some((l) => l.id === 113) ? 1200 : units <= 5 ? 700 : 1200;
   const totalCents = lines.reduce((s, l) => s + Math.round(l.price * 100) * l.qty, 0) + shippingCents;
   return { lines, totalCents };
 }
